@@ -1,0 +1,90 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 仓库里只传了 bgt-ios.zip 时，先解出完整工程；直接推全量源码也能跑
+      - name: Unpack source
+        run: |
+          if [ -f bgt-ios.zip ]; then
+            unzip -q bgt-ios.zip -d _src
+            cp -R _src/Reloc-main/. .
+            rm -rf _src
+          fi
+          test -f project.yml || { echo "project.yml 缺失"; ls -la; exit 1; }
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Check MFi credentials
+        run: |
+          MISSING=0
+          for f in Reloc/Resources/MFi/certificate.p7b Reloc/Resources/MFi/identity.pk8; do
+            if [ -f "$f" ]; then
+              echo "OK   $f  ($(wc -c < "$f") bytes)"
+            else
+              echo "::error::缺少 $f，定位不会生效"
+              MISSING=1
+            fi
+          done
+          echo "MFI_MISSING=$MISSING" >> "$GITHUB_ENV"
+          [ "$MISSING" = "0" ] || exit 1
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package IPA
+        run: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$APP" || { echo "没找到 .app"; ls -R build/DerivedData/Build/Products || true; exit 1; }
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qry BGT.ipa Payload
+          ls -lh BGT.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BGT-ipa
+          path: build/BGT.ipa
+          if-no-files-found: error
+
+      - name: Summary
+        run: |
+          {
+            echo "### 构建完成"
+            echo "- 产物：BGT.ipa（未签名），用全能签签名后安装"
+            echo "- MFi 凭据已打包"
+          } >> "$GITHUB_STEP_SUMMARY"
