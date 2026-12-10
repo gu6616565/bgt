@@ -6,8 +6,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 诊断：Linux 能跑而 macOS 一直排队 = 账号被限制使用 Mac 编译机
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Linux runner OK $(date)"
+
   build:
-    runs-on: macos-15
+    runs-on: macos-13
     timeout-minutes: 40
 
     steps:
