@@ -9,7 +9,7 @@ workflows:
       - name: Unpack source
         script: |
           if [ -f bgt-ios.zip ]; then
-            unzip -q bgt-ios.zip -d _src
+            ditto -x -k bgt-ios.zip _src
             cp -R _src/Reloc-main/. .
             rm -rf _src
           fi
