@@ -1,0 +1,59 @@
+workflows:
+  ios-ipa:
+    name: Build BGT IPA
+    instance_type: mac_mini_m1
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Unpack source
+        script: |
+          if [ -f bgt-ios.zip ]; then
+            unzip -q bgt-ios.zip -d _src
+            cp -R _src/Reloc-main/. .
+            rm -rf _src
+          fi
+          test -f project.yml || { echo "project.yml missing"; ls -la; exit 1; }
+      - name: Toolchain
+        script: |
+          xcodebuild -version
+          xcode-select -p
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Check MFi credentials
+        script: |
+          for f in Reloc/Resources/MFi/certificate.p7b Reloc/Resources/MFi/identity.pk8; do
+            if [ -f "$f" ]; then
+              echo "OK $f ($(wc -c < "$f") bytes)"
+            else
+              echo "MISSING $f"
+              exit 1
+            fi
+          done
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Build (no signing)
+        script: |
+          set -o pipefail
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO
+      - name: Package IPA
+        script: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$APP" || { echo "no .app"; ls -R build/DerivedData/Build/Products || true; exit 1; }
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qry BGT.ipa Payload
+          ls -lh BGT.ipa
+    artifacts:
+      - build/BGT.ipa
